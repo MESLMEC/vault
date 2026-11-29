@@ -658,4 +658,43 @@ describe('Backend API Client Contract Tests', () => {
       }
     );
   });
+
+  it('POST /api/v1/shutdown-weeks sends weeks array and GET /api/v1/shutdown-weeks/state reads current state', async () => {
+    authStorage.setToken('valid-auth-token-123');
+    mockResponse = { status: 200, ok: true, body: { weeks: 2 } };
+
+    const res = await backendApi.setShutdownWeeks({
+      weeks: ['2026-11-22', '2026-11-29'],
+      is_shutdown: true,
+      reason: 'Midterm break',
+    });
+    assert.strictEqual(res.weeks, 2);
+    assert.strictEqual(lastFetch?.url, '/api/v1/shutdown-weeks');
+    assert.strictEqual(lastFetch?.options?.method, 'POST');
+    const body = JSON.parse(lastFetch?.options?.body as string);
+    assert.deepStrictEqual(body, {
+      weeks: ['2026-11-22', '2026-11-29'],
+      is_shutdown: true,
+      reason: 'Midterm break',
+    });
+
+    mockResponse = {
+      status: 200,
+      ok: true,
+      body: [
+        {
+          week_start: '2026-11-22',
+          event_id: 10,
+          reason: 'Midterm break',
+          recorded_at: '2026-11-24T08:00:00Z',
+          recorded_by: 'treasurer',
+        },
+      ],
+    };
+    const state = await backendApi.getShutdownState();
+    assert.strictEqual(lastFetch?.url, '/api/v1/shutdown-weeks/state');
+    assert.strictEqual(state.length, 1);
+    assert.strictEqual(state[0].week_start, '2026-11-22');
+    assert.strictEqual(state[0].event_id, 10);
+  });
 });

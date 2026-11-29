@@ -8,6 +8,7 @@ import {
   MembershipPeriod,
   FeeRate,
   ShutdownEvent,
+  ShutdownState,
   MemberAdjustment,
   LedgerTransaction,
   LedgerLine,
@@ -876,36 +877,50 @@ export const api = {
     return getEngine().getShutdownEvents();
   },
 
+  async getShutdownState(): Promise<ShutdownState[]> {
+    if (this.isBackendMode() && authStorage.getToken()) {
+      try {
+        const states = await backendApi.getShutdownState();
+        return states.map((s) => ({
+          week_start: s.week_start,
+          event_id: s.event_id,
+          reason: s.reason || '',
+          recorded_at: s.recorded_at,
+          recorded_by: s.recorded_by,
+        }));
+      } catch (err) {
+        console.warn('Backend getShutdownState failed:', err);
+      }
+    }
+    return getEngine().getShutdownState();
+  },
+
   async setShutdown(params: {
-    fromWeek: string;
-    toWeek: string;
+    weeks: string[];
     isShutdown: boolean;
     recordedBy: string;
     reason?: string;
   }): Promise<number> {
     if (this.isBackendMode() && authStorage.getToken()) {
+      const res = await backendApi.setShutdownWeeks({
+        weeks: params.weeks,
+        is_shutdown: params.isShutdown,
+        reason: params.reason ?? '',
+      });
       try {
-        const res = await backendApi.setShutdownWeeks({
-          from_week: params.fromWeek,
-          to_week: params.toWeek,
-          is_shutdown: params.isShutdown,
-          reason: params.reason || null,
-        });
-        getEngine().setShutdown(
-          params.fromWeek,
-          params.toWeek,
+        getEngine().setShutdownWeeks(
+          params.weeks,
           params.isShutdown,
           params.recordedBy,
           params.reason
         );
-        return res.weeks;
-      } catch (err) {
-        throw err;
+      } catch {
+        // Local mirror sync is best-effort when backend is authoritative
       }
+      return res.weeks;
     }
-    return getEngine().setShutdown(
-      params.fromWeek,
-      params.toWeek,
+    return getEngine().setShutdownWeeks(
+      params.weeks,
       params.isShutdown,
       params.recordedBy,
       params.reason

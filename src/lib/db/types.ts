@@ -62,6 +62,14 @@ export interface ShutdownEvent {
   recorded_by: string;
 }
 
+export interface ShutdownState {
+  week_start: string; // Sunday YYYY-MM-DD
+  event_id: number;
+  reason: string;
+  recorded_at: string;
+  recorded_by: string;
+}
+
 export type AdjustmentKind = 'waiver' | 'credit_donation' | 'opening' | 'correction';
 
 export interface MemberAdjustment {

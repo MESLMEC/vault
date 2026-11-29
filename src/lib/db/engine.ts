@@ -6,6 +6,7 @@ import {
   MembershipPeriod,
   FeeRate,
   ShutdownEvent,
+  ShutdownState,
   MemberAdjustment,
   LedgerTransaction,
   LedgerLine,
@@ -442,11 +443,71 @@ export class FinanceEngine {
     return [...this.state.shutdown_events].sort((a, b) => a.week_start.localeCompare(b.week_start));
   }
 
+  public getShutdownState(): ShutdownState[] {
+    const tenure = this.getOpenTenure();
+    const latestByWeek = new Map<string, ShutdownEvent>();
+    for (const ev of this.state.shutdown_events) {
+      if (ev.week_start < tenure.opened_on) continue;
+      const existing = latestByWeek.get(ev.week_start);
+      if (!existing || ev.id > existing.id) {
+        latestByWeek.set(ev.week_start, ev);
+      }
+    }
+    return Array.from(latestByWeek.values())
+      .filter((ev) => ev.is_shutdown)
+      .sort((a, b) => a.week_start.localeCompare(b.week_start))
+      .map((ev) => ({
+        week_start: ev.week_start,
+        event_id: ev.id,
+        reason: ev.reason,
+        recorded_at: ev.recorded_at,
+        recorded_by: ev.recorded_by,
+      }));
+  }
+
   public isWeekShutdown(sundayDate: string): boolean {
     const events = this.state.shutdown_events
       .filter((e) => e.week_start === sundayDate)
       .sort((a, b) => b.id - a.id);
     return events.length > 0 ? events[0].is_shutdown : false;
+  }
+
+  public setShutdownWeeks(
+    weeks: string[],
+    isShutdown: boolean,
+    recordedBy: string,
+    reason: string = ''
+  ): number {
+    if (weeks.length === 0) {
+      throw new RefusalError('At least one Sunday must be provided.');
+    }
+    if (new Set(weeks).size !== weeks.length) {
+      throw new RefusalError('A Sunday may appear only once.');
+    }
+    const tenure = this.getOpenTenure();
+    for (const wk of weeks) {
+      if (!isSunday(wk)) {
+        throw new RefusalError(`Week ${wk} must start on Sunday.`);
+      }
+      if (wk < tenure.opened_on) {
+        throw new RefusalError(`Week ${wk} belongs to a closed tenure.`);
+      }
+    }
+
+    const recordedAt = new Date().toISOString();
+    let nextId = this.state.shutdown_events.reduce((m, e) => Math.max(m, e.id), 0) + 1;
+    for (const wkStr of weeks) {
+      this.state.shutdown_events.push({
+        id: nextId++,
+        week_start: wkStr,
+        is_shutdown: isShutdown,
+        reason,
+        recorded_at: recordedAt,
+        recorded_by: recordedBy,
+      });
+    }
+    this.notify();
+    return weeks.length;
   }
 
   public setShutdown(
@@ -462,30 +523,13 @@ export class FinanceEngine {
     if (toWeek < fromWeek) {
       throw new RefusalError('To-week is before from-week.');
     }
-    const tenure = this.getOpenTenure();
-    if (fromWeek < tenure.opened_on) {
-      throw new RefusalError(`Week ${fromWeek} belongs to a closed tenure.`);
-    }
-
-    let count = 0;
+    const weeks: string[] = [];
     const dFrom = new Date(fromWeek + 'T00:00:00');
     const dTo = new Date(toWeek + 'T00:00:00');
-
     for (let cur = new Date(dFrom); cur <= dTo; cur.setDate(cur.getDate() + 7)) {
-      const wkStr = toLocalDateStr(cur);
-      const nextId = this.state.shutdown_events.reduce((m, e) => Math.max(m, e.id), 0) + 1;
-      this.state.shutdown_events.push({
-        id: nextId,
-        week_start: wkStr,
-        is_shutdown: isShutdown,
-        reason,
-        recorded_at: new Date().toISOString(),
-        recorded_by: recordedBy,
-      });
-      count++;
+      weeks.push(toLocalDateStr(cur));
     }
-    this.notify();
-    return count;
+    return this.setShutdownWeeks(weeks, isShutdown, recordedBy, reason);
   }
 
   // Member Adjustments
