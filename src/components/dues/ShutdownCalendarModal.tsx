@@ -135,7 +135,7 @@ export const ShutdownCalendarModal: React.FC<ShutdownCalendarModalProps> = ({
       title={
         <div className="flex items-center gap-2">
           <Calendar className="h-4 w-4 text-zinc-500" />
-          <span>Lab Shutdown & Holiday Weeks (৳0 Weeks)</span>
+          <span>Lab Shutdown Weeks</span>
         </div>
       }
     >

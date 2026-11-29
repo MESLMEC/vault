@@ -214,7 +214,7 @@ export const DuesOverviewTable: React.FC<DuesOverviewTableProps> = ({
             className="flex items-center gap-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-700 transition-colors shadow-sm"
           >
             <Calendar className="h-3.5 w-3.5" />
-            <span>Shutdown Weeks (৳0)</span>
+            <span>Shutdown Weeks</span>
           </button>
 
           <button
