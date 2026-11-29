@@ -115,4 +115,20 @@ describe('FinanceEngine Core Business Rules', () => {
     const newTotal = newBalances.reduce((s, b) => s + b.balance, 0);
     assert.strictEqual(newTotal, prevTotal);
   });
+
+  it('tracks shutdown state per named Sunday with latest-wins reopen and open-tenure filter', () => {
+    const engine = new FinanceEngine(getTestSeedData());
+    const initial = engine.getShutdownState();
+    assert.strictEqual(initial.length, 2);
+
+    // Reopen one of the seed shutdown weeks (2025-12-21)
+    engine.setShutdownWeeks(['2025-12-21'], false, 'Treasurer', 'Reopened');
+    const afterReopen = engine.getShutdownState();
+    assert.strictEqual(afterReopen.length, 1);
+    assert.strictEqual(afterReopen[0].week_start, '2025-12-14');
+
+    // Reject duplicate Sundays and non-Sundays
+    assert.throws(() => engine.setShutdownWeeks(['2025-10-05', '2025-10-05'], true, 'Treasurer'));
+    assert.throws(() => engine.setShutdownWeeks(['2025-10-06'], true, 'Treasurer'));
+  });
 });

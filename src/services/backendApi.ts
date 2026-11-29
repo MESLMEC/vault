@@ -121,11 +121,18 @@ export interface ShutdownEventOut {
   recorded_by: string;
 }
 
+export interface ShutdownStateOut {
+  week_start: string;
+  event_id: number;
+  reason: string;
+  recorded_at: string;
+  recorded_by: string;
+}
+
 export interface SetShutdownRequest {
-  from_week: string;
-  to_week: string;
-  is_shutdown: boolean;
-  reason?: string | null;
+  weeks: string[];
+  is_shutdown?: boolean;
+  reason?: string;
 }
 
 export interface ShutdownResult {
@@ -977,6 +984,10 @@ export const backendApi = {
 
   async getShutdownWeeks(): Promise<ShutdownEventOut[]> {
     return request<ShutdownEventOut[]>('/api/v1/shutdown-weeks');
+  },
+
+  async getShutdownState(): Promise<ShutdownStateOut[]> {
+    return request<ShutdownStateOut[]>('/api/v1/shutdown-weeks/state');
   },
 
   async setShutdownWeeks(data: SetShutdownRequest): Promise<ShutdownResult> {
