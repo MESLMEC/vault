@@ -16,21 +16,11 @@ import {
   AssetEventKind,
   AcquireSource,
 } from '../lib/db/types';
+import { getStoredOidcAccessToken, hasStoredOidcUser } from '../auth/oidcStorage';
 
 // =====================================================================================
 // OPENAPI SCHEMA TYPES
 // =====================================================================================
-
-export interface LoginRequest {
-  username: string;
-  password: string;
-}
-
-export interface TokenResponse {
-  access_token: string;
-  token_type: string;
-  expires_at: string;
-}
 
 export interface EnvelopeOut {
   id: number;
@@ -97,6 +87,27 @@ export interface StandingOut {
   balance: number;
   weeks_overdue: number;
   oldest_unpaid_week: string | null;
+}
+
+/** Read-only self-service contracts planned in mesl-finance-backend#16. */
+export type MyStandingOut = StandingOut;
+
+export interface MyTransactionOut {
+  id: number;
+  occurred_on: string;
+  kind: EntryKind;
+  note: string;
+  tag: string | null;
+  source: IncomeSource | null;
+  net_effect: number;
+  size: number;
+}
+
+export interface MyLoanOut {
+  asset_id: number;
+  asset_name: string;
+  quantity: number;
+  borrowed_date: string | null;
 }
 
 export interface FeeRateOut {
@@ -661,7 +672,22 @@ export function getEnvApiUrl(): string {
 }
 
 export const authStorage = {
+  /**
+   * Synchronous token lookup for the service layer. Prefers a live OIDC access
+   * token, then falls back to the legacy stored token only when no OIDC session
+   * exists (tests / pre-OIDC sessions). Authorization decisions must use the
+   * OIDC session, not this value.
+   */
   getToken(): string | null {
+    const oidcToken = getStoredOidcAccessToken();
+    if (oidcToken) {
+      return oidcToken;
+    }
+    // An OIDC session exists but its token is expired: do not resurrect a
+    // stale password-login token.
+    if (hasStoredOidcUser()) {
+      return null;
+    }
     return safeGet(TOKEN_KEY);
   },
   setToken(token: string): void {
@@ -705,13 +731,32 @@ export const authStorage = {
 // HTTP CLIENT CORE
 // =====================================================================================
 
+/**
+ * Resolves the bearer token from the live OIDC session first (refreshing it if
+ * needed), then falls back to the legacy synchronous storage for tests.
+ */
+async function resolveAccessToken(): Promise<string | null> {
+  if (typeof window !== 'undefined') {
+    try {
+      const { getAccessToken } = await import('../auth/oidc');
+      const token = await getAccessToken();
+      if (token) {
+        return token;
+      }
+    } catch {
+      // Fall through to the legacy token store.
+    }
+  }
+  return authStorage.getToken();
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
   const baseUrl = authStorage.getBaseUrl();
   const url = `${baseUrl}${path}`;
-  const token = authStorage.getToken();
+  const token = await resolveAccessToken();
 
   const headers: Record<string, string> = {
     'Accept': 'application/json',
@@ -735,8 +780,8 @@ async function request<T>(
     ) as ApiRefusalError;
     error.reason = `Backend server is unreachable (${netErr.message || 'Network error'}).`;
     error.remediation = baseUrl
-      ? `Ensure the FastAPI backend at ${baseUrl} is running and reachable (verify CORS and network), or switch to Local Simulation Mode.`
-      : 'Ensure the FastAPI backend is running (e.g. at http://localhost:8000) or switch to Local Simulation Mode.';
+      ? `Ensure the Finance API at ${baseUrl} is running and reachable (verify CORS and network).`
+      : 'Ensure the Finance API is running and reachable.';
     error.raw = netErr;
     throw error;
   }
@@ -759,7 +804,7 @@ async function request<T>(
     if (response.status === 401) {
       err.title = 'Authentication Required';
       err.reason = 'Authentication Required or Expired.';
-      err.remediation = 'Please log in with the Treasurer credentials to perform this action.';
+      err.remediation = 'Sign in through the configured identity provider and retry.';
       err.message = err.reason;
       throw err;
     }
@@ -854,7 +899,7 @@ export const backendApi = {
   async probeHealth(): Promise<{ online: boolean; authenticated: boolean }> {
     try {
       const baseUrl = authStorage.getBaseUrl();
-      const token = authStorage.getToken();
+      const token = await resolveAccessToken();
       const res = await fetch(`${baseUrl}/api/v1/health`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
@@ -874,17 +919,8 @@ export const backendApi = {
     return request<string[]>('/api/v1/health');
   },
 
-  // Auth (Phase 4)
-  async login(credentials: LoginRequest): Promise<TokenResponse> {
-    const data = await request<TokenResponse>('/api/v1/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(credentials),
-    });
-    authStorage.setToken(data.access_token);
-    authStorage.setUsername(credentials.username);
-    return data;
-  },
-
+  // Authentication is handled by generic OIDC in the browser. The backend
+  // validates bearer access tokens and does not issue frontend tokens.
   logout(): void {
     authStorage.clearToken();
   },
@@ -964,6 +1000,19 @@ export const backendApi = {
   // Allocation Context (Phase 7)
   async getAllocationContext(): Promise<AllocationContextOut> {
     return request<AllocationContextOut>('/api/v1/allocation-context');
+  },
+
+  // Read-only self-service (mesl-finance-backend#16)
+  async getMyStanding(): Promise<MyStandingOut> {
+    return request<MyStandingOut>('/api/v1/me/standing');
+  },
+
+  async getMyTransactions(): Promise<MyTransactionOut[]> {
+    return request<MyTransactionOut[]>('/api/v1/me/transactions');
+  },
+
+  async getMyLoans(): Promise<MyLoanOut[]> {
+    return request<MyLoanOut[]>('/api/v1/me/loans');
   },
 
   // Fees & Dues (Phase 7)

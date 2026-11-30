@@ -36,8 +36,6 @@ import {
 import {
   backendApi,
   authStorage,
-  LoginRequest,
-  TokenResponse,
   EnvelopeOut,
   DepositRequest,
   CostCenterOut,
@@ -45,6 +43,9 @@ import {
   MembershipPeriodOut,
   AdjustmentOut,
   StandingOut,
+  MyStandingOut,
+  MyTransactionOut,
+  MyLoanOut,
   AssetOut,
   AssetStateOut,
   WhoHasWhatOut,
@@ -100,31 +101,23 @@ export const api = {
   // Connectivity & Auth Management
   // -----------------------------------------------------------------------------------
   auth: {
-    async login(credentials: LoginRequest): Promise<TokenResponse> {
-      try {
-        return await backendApi.login(credentials);
-      } catch (err: any) {
-        // If the backend is unreachable and mode is auto/engine, provide local session fallback
-        const isOffline = err?.reason?.includes('unreachable') || err?.message?.includes('Cannot connect');
-        const mode = authStorage.getMode();
-        if ((mode === 'engine' || (mode === 'auto' && isOffline)) && credentials.username) {
-          if (credentials.password === 'change-me' || credentials.password.length >= 6) {
-            const localToken: TokenResponse = {
-              access_token: `local_session_${Date.now()}`,
-              token_type: 'bearer',
-              expires_at: new Date(Date.now() + 72 * 3600 * 1000).toISOString(),
-            };
-            authStorage.setToken(localToken.access_token);
-            authStorage.setUsername(credentials.username);
-            return localToken;
-          } else {
-            const credErr: any = new Error('Invalid credentials.');
-            credErr.reason = 'Invalid credentials for local session (default: change-me)';
-            throw credErr;
-          }
-        }
-        throw err;
-      }
+    /**
+     * Starts the generic OIDC Authorization Code + PKCE redirect.
+     * The browser leaves the app and returns to /auth/callback.
+     */
+    async signIn(): Promise<void> {
+      const { signIn } = await import('../auth/oidc');
+      await signIn();
+    },
+    /**
+     * Ends the identity-provider session and returns to the configured URI.
+     */
+    async signOut(): Promise<void> {
+      // Drop any legacy password-login token so it cannot resurface after the
+      // OIDC session is removed.
+      backendApi.logout();
+      const { signOut } = await import('../auth/oidc');
+      await signOut();
     },
     logout(): void {
       backendApi.logout();
@@ -153,6 +146,17 @@ export const api = {
     async checkBackendHealth() {
       return await backendApi.probeHealth();
     },
+  },
+
+  // Self-service is backend-only: never substitute data from the local simulator.
+  async getMyStanding(): Promise<MyStandingOut> {
+    return backendApi.getMyStanding();
+  },
+  async getMyTransactions(): Promise<MyTransactionOut[]> {
+    return backendApi.getMyTransactions();
+  },
+  async getMyLoans(): Promise<MyLoanOut[]> {
+    return backendApi.getMyLoans();
   },
 
   // Helper to determine if we should attempt backend API call

@@ -15,8 +15,19 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      port: 3000,
+      port: 4173,
+      strictPort: true,
       host: true,
+      proxy: {
+        '/api': {
+          target: proxyTarget,
+          changeOrigin: true,
+        },
+      },
+    },
+    preview: {
+      port: 4173,
+      strictPort: true,
       proxy: {
         '/api': {
           target: proxyTarget,

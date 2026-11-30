@@ -1,66 +1,27 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, Info } from 'lucide-react';
-import { Login, LoginFormData } from '../ui/Login';
-import { api } from '../../services/api';
+import { AlertCircle, Info, Loader2, ShieldCheck } from 'lucide-react';
+import { useAuth } from 'react-oidc-context';
 
-interface LoginScreenProps {
-  onLoginSuccess: () => void;
-}
-
-export const LoginScreen: React.FC<LoginScreenProps> = ({
-  onLoginSuccess,
-}) => {
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+/**
+ * The configured OpenID Provider is the only login path. The SPA never handles
+ * passwords or issues tokens; it starts Authorization Code + PKCE.
+ */
+export const LoginScreen: React.FC = () => {
+  const auth = useAuth();
+  const [isRedirecting, setIsRedirecting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const error = auth.error?.message ?? null;
 
-  const handleLogin = async (data: LoginFormData) => {
-    setIsLoading(true);
-    setError(null);
+  const handleSignIn = async () => {
+    setIsRedirecting(true);
     setNotice(null);
-
     try {
-      await api.auth.login({
-        username: data.email.trim(),
-        password: data.password,
-      });
-
-      if (!data.rememberMe) {
-        // If not remembering, token is still in memory/localStorage for session
-      }
-
-      onLoginSuccess();
+      await auth.signinRedirect();
     } catch (err: any) {
-      setError(
-        err?.reason ||
-        err?.message ||
-        'Authentication failed. Please verify username and password.'
-      );
-    } finally {
-      setIsLoading(false);
+      setIsRedirecting(false);
+      setNotice(err?.message || 'Could not start the identity-provider sign-in redirect.');
     }
-  };
-
-  const handleSocialLogin = (provider: 'github' | 'google' | 'apple') => {
-    setNotice(
-      `${provider.charAt(0).toUpperCase() + provider.slice(1)} SSO is enabled for authorized MESL workspace accounts. Standard credentials active below.`
-    );
-    setTimeout(() => setNotice(null), 4000);
-  };
-
-  const handleForgotPassword = () => {
-    setNotice(
-      'Password recovery is managed by the MESL Executive Board.'
-    );
-    setTimeout(() => setNotice(null), 5000);
-  };
-
-  const handleSignUpClick = () => {
-    setNotice(
-      'Self-registration is currently restricted to appointed Lab Treasurers.'
-    );
-    setTimeout(() => setNotice(null), 4000);
   };
 
   return (
@@ -84,7 +45,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         </span>
       </div>
 
-      {/* Floating Notice Banner (for showcase interactions) */}
+      {/* Floating Notice Banner */}
       <AnimatePresence>
         {notice && (
           <motion.div
@@ -99,25 +60,67 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         )}
       </AnimatePresence>
 
-      {/* The EasyUI Login Card */}
       <div className="w-full max-w-md relative z-10">
-        <Login
-          title="Sign in to Vault"
-          description="Enter treasurer credentials to access the finance and ledger console"
-          logo={
-            <div className="w-11 h-11 rounded-xl bg-[#141414] border border-[#1F1F1F] flex items-center justify-center text-[#FAFAFA] shadow-xs">
-              <Sparkles className="w-5 h-5 text-[#FAFAFA]" />
+        <div className="w-full mx-auto rounded-2xl border border-[#1F1F1F] bg-[#0E0E0E] p-6 sm:p-8 shadow-[0_20px_50px_rgba(0,0,0,0.6)] relative overflow-hidden">
+          <div
+            className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-24 bg-gradient-to-b from-white/5 to-transparent blur-2xl pointer-events-none"
+            aria-hidden="true"
+          />
+
+          <div className="flex flex-col items-center text-center mb-6 relative z-10">
+            <div className="mb-3.5 w-11 h-11 rounded-xl bg-[#141414] border border-[#1F1F1F] flex items-center justify-center shadow-xs">
+              <ShieldCheck className="w-5 h-5 text-[#FAFAFA]" />
             </div>
-          }
-          error={error}
-          isLoading={isLoading}
-          onSubmit={handleLogin}
-          onSocialLogin={handleSocialLogin}
-          onForgotPassword={handleForgotPassword}
-          onSignUpClick={handleSignUpClick}
-          signUpText="Don't have an account? Sign up"
-          showSocialLogins={true}
-        />
+            <h2 className="text-xl sm:text-2xl font-semibold text-[#FAFAFA] tracking-tight">
+              Sign in to Vault
+            </h2>
+            <p className="text-xs sm:text-sm text-[#A1A1A1] mt-1.5 leading-relaxed max-w-xs">
+              Sign in through the campus identity provider. Your finance role
+              determines which views are available.
+            </p>
+          </div>
+
+          <AnimatePresence>
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, y: -6, height: 0 }}
+                animate={{ opacity: 1, y: 0, height: 'auto' }}
+                exit={{ opacity: 0, y: -6, height: 0 }}
+                className="mb-5 overflow-hidden"
+              >
+                <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-400 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span className="break-words">{error}</span>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <button
+            type="button"
+            onClick={handleSignIn}
+            disabled={isRedirecting}
+            className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#FAFAFA] text-[#050505] px-4 py-2.5 text-sm font-semibold hover:opacity-90 disabled:opacity-60 disabled:cursor-not-allowed transition-opacity"
+          >
+            {isRedirecting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Redirecting...
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="h-4 w-4" />
+                Sign in with campus account
+              </>
+            )}
+          </button>
+
+          <div className="mt-6 pt-4 border-t border-[#1F1F1F] text-center">
+            <p className="text-[11px] text-[#6B6B6B] leading-relaxed">
+              Members can view their own finance records. Treasurer permissions are managed by the backend.
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   );

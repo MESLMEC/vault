@@ -62,24 +62,6 @@ describe('Backend API Client Contract Tests', () => {
     assert.strictEqual(authStorage.getBaseUrl(), 'https://backend.example.com');
   });
 
-  it('authenticates via POST /api/v1/auth/login and stores bearer token', async () => {
-    mockResponse = {
-      status: 200,
-      ok: true,
-      body: {
-        access_token: 'fake-jwt-token-xyz',
-        token_type: 'bearer',
-        expires_at: '2026-10-29T10:00:00Z',
-      },
-    };
-
-    const res = await backendApi.login({ username: 'treasurer', password: 'change-me' });
-    assert.strictEqual(res.access_token, 'fake-jwt-token-xyz');
-    assert.strictEqual(lastFetch?.url, '/api/v1/auth/login');
-    assert.strictEqual(lastFetch?.options?.method, 'POST');
-    assert.strictEqual(authStorage.getToken(), 'fake-jwt-token-xyz');
-  });
-
   it('attaches Bearer token to subsequent requests', async () => {
     authStorage.setToken('test-bearer-123');
     mockResponse = { status: 200, ok: true, body: [] };
@@ -88,6 +70,19 @@ describe('Backend API Client Contract Tests', () => {
     assert.strictEqual(lastFetch?.url, '/api/v1/envelopes');
     const headers = lastFetch?.options?.headers as Record<string, string>;
     assert.strictEqual(headers?.['Authorization'], 'Bearer test-bearer-123');
+  });
+
+  it('calls issue #16 self-service reads without exposing member identifiers in the URL', async () => {
+    mockResponse = { status: 200, ok: true, body: { member_id: 7, member_name: 'Member', balance: -100 } };
+    await backendApi.getMyStanding();
+    assert.strictEqual(lastFetch?.url, '/api/v1/me/standing');
+
+    mockResponse = { status: 200, ok: true, body: [] };
+    await backendApi.getMyTransactions();
+    assert.strictEqual(lastFetch?.url, '/api/v1/me/transactions');
+
+    await backendApi.getMyLoans();
+    assert.strictEqual(lastFetch?.url, '/api/v1/me/loans');
   });
 
   it('translates 422 validation errors into readable refusal errors', async () => {
