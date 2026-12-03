@@ -172,7 +172,7 @@ export const AssetsScreen: React.FC<AssetsScreenProps> = ({
   };
 
   const handleExportAdminCsv = () => {
-    api.exportAdminReplacementCsv();
+    api.exportAdminReplacementCsv(adminQueue);
   };
 
   return (

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useAuth } from 'react-oidc-context';
 import { AppShell } from './components/layout/AppShell';
 import { EnvelopeCardGrid } from './components/ledger/EnvelopeCardGrid';
 import { LedgerTable } from './components/ledger/LedgerTable';
@@ -13,6 +14,14 @@ import { HandoverScreen } from './components/handover/HandoverScreen';
 import { FinanceDashboard } from './components/dashboard/FinanceDashboard';
 import { RefusalModal } from './components/common/RefusalModal';
 import { LoginScreen } from './components/auth/LoginScreen';
+import {
+  AccessDeniedScreen,
+  AuthErrorScreen,
+  AuthLoadingScreen,
+} from './components/auth/AuthStatusScreens';
+import { listAccessTokenRoles, listRoles } from './auth/roles';
+import { getOidcConfig } from './auth/oidcConfig';
+import { SelfServiceScreen } from './components/selfService/SelfServiceScreen';
 import { api } from './services/api';
 import {
   EnvelopeBalance,
@@ -27,7 +36,16 @@ import {
 } from './lib/db/types';
 
 export const App: React.FC = () => {
-  const [isAuthenticated, setIsAuthenticated] = useState(() => api.auth.isAuthenticated());
+  const auth = useAuth();
+  const oidcConfig = getOidcConfig();
+  const roles = listAccessTokenRoles(
+    auth.user?.access_token,
+    oidcConfig.rolesClaim,
+    oidcConfig.roleOrgId
+  );
+  const profileRoles = listRoles(auth.user?.profile, undefined, oidcConfig.rolesClaim, oidcConfig.roleOrgId);
+  const isTreasurer = roles.includes('treasurer');
+  const isMember = roles.includes('member');
   const [currentView, setCurrentView] = useState('dashboard');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
@@ -64,7 +82,6 @@ export const App: React.FC = () => {
   const [quickFeeOpen, setQuickFeeOpen] = useState(false);
 
   const triggerRefresh = () => {
-    setIsAuthenticated(api.auth.isAuthenticated());
     setRefreshTrigger((prev) => prev + 1);
   };
 
@@ -115,15 +132,18 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isAuthenticated) {
+    if (auth.isAuthenticated && isTreasurer) {
       loadData();
     }
-  }, [refreshTrigger, isAuthenticated]);
+  }, [refreshTrigger, auth.isAuthenticated, isTreasurer]);
 
-  const handleLogout = () => {
-    api.auth.logout();
-    setIsAuthenticated(false);
-    triggerRefresh();
+  const handleLogout = async () => {
+    try {
+      await api.auth.signOut();
+    } finally {
+      await auth.removeUser();
+      triggerRefresh();
+    }
   };
 
   const handleQuickRecord = (type: 'deposit' | 'expense' | 'fee') => {
@@ -134,12 +154,46 @@ export const App: React.FC = () => {
     }
   };
 
-  if (!isAuthenticated) {
+  if (auth.isLoading) {
+    return <AuthLoadingScreen />;
+  }
+
+  if (auth.error) {
     return (
-      <LoginScreen
-        onLoginSuccess={() => {
-          setIsAuthenticated(true);
-          triggerRefresh();
+      <AuthErrorScreen
+        error={auth.error}
+        callbackUri={oidcConfig.redirectUri}
+        onRetry={() => {
+          void auth.signinRedirect();
+        }}
+      />
+    );
+  }
+
+  if (!auth.isAuthenticated) {
+    return <LoginScreen />;
+  }
+
+  if (isMember && !isTreasurer) {
+    return (
+      <SelfServiceScreen
+        profile={auth.user?.profile}
+        roles={roles}
+        onSignOut={() => {
+          void handleLogout();
+        }}
+      />
+    );
+  }
+
+  if (!isTreasurer) {
+    return (
+      <AccessDeniedScreen
+        name={String(auth.user?.profile?.name || auth.user?.profile?.preferred_username || '')}
+        email={String(auth.user?.profile?.email || '')}
+        profileHasFinanceRole={profileRoles.some((role) => role === 'member' || role === 'treasurer')}
+        onSignOut={() => {
+          void handleLogout();
         }}
       />
     );

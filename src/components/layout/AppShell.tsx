@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useAuth } from 'react-oidc-context';
 import {
   Coins,
   Users,
@@ -23,9 +24,10 @@ import {
   LogOut,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { authStorage } from '../../services/backendApi';
 import { Tenure, ReconciliationStatus, AllocationContext } from '../../lib/db/types';
 import { formatTaka } from '../../lib/utils';
+import { listAccessTokenRoles } from '../../auth/roles';
+import { getOidcConfig } from '../../auth/oidcConfig';
 import { CommandPalette } from './CommandPalette';
 import { AuthModal } from '../common/AuthModal';
 import { useConfirmation } from '../../context/ConfirmationContext';
@@ -46,11 +48,13 @@ function SidebarFooterContent({
   onBackupExport,
   onBackupImport,
   onResetSeed,
+  allowLocalStorageTools,
 }: {
   openTenure: Tenure | null;
   onBackupExport: () => void;
   onBackupImport: () => void;
   onResetSeed: () => void;
+  allowLocalStorageTools: boolean;
 }) {
   const { collapsed } = useSidebar();
 
@@ -85,7 +89,7 @@ function SidebarFooterContent({
         </div>
       )}
 
-      {collapsed ? (
+      {allowLocalStorageTools && (collapsed ? (
         <div className="flex flex-col items-center gap-1">
           <button
             onClick={onBackupExport}
@@ -134,7 +138,7 @@ function SidebarFooterContent({
             Reset Blank State
           </button>
         </div>
-      )}
+      ))}
     </div>
   );
 }
@@ -149,13 +153,20 @@ export const AppShell: React.FC<AppShellProps> = ({
   onLogout,
 }) => {
   const { confirm, notify } = useConfirmation();
+  const auth = useAuth();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
-  const username = authStorage.getUsername() || 'Treasurer';
+  const profile = auth.user?.profile;
+  const username = String(
+    profile?.name || profile?.preferred_username || profile?.email || 'Treasurer'
+  );
+  const email = String(profile?.email || '');
+  const oidcConfig = getOidcConfig();
+  const roles = listAccessTokenRoles(auth.user?.access_token, oidcConfig.rolesClaim, oidcConfig.roleOrgId);
   const [isDark, setIsDark] = useState(() => {
     if (typeof localStorage !== 'undefined') {
       const stored = localStorage.getItem('mesl_theme');
@@ -169,14 +180,12 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [recStatus, setRecStatus] = useState<ReconciliationStatus | null>(null);
   const [allocContext, setAllocContext] = useState<AllocationContext | null>(null);
   const [backendOnline, setBackendOnline] = useState(false);
-  const [isAuthenticated, setIsAuthenticated] = useState(api.auth.isAuthenticated());
 
   useEffect(() => {
     const loadHeaderStats = async () => {
       try {
         const health = await api.auth.checkBackendHealth();
         setBackendOnline(health.online);
-        setIsAuthenticated(api.auth.isAuthenticated());
       } catch {
         setBackendOnline(false);
       }
@@ -230,7 +239,6 @@ export const AppShell: React.FC<AppShellProps> = ({
       variant: 'danger',
     });
     if (ok) {
-      api.auth.logout();
       onLogout?.();
     }
   };
@@ -402,6 +410,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             onBackupExport={handleBackupExport}
             onBackupImport={handleBackupImport}
             onResetSeed={handleResetSeed}
+            allowLocalStorageTools={!auth.isAuthenticated}
           />
         }
       />
@@ -477,12 +486,34 @@ export const AppShell: React.FC<AppShellProps> = ({
                         {username}
                       </div>
                       <div className="text-[11px] text-zinc-500 truncate">
-                        MESL Lab Treasurer
+                        {email || 'MESL Lab Treasurer'}
                       </div>
+                      {roles.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {roles.map((role) => (
+                            <span
+                              key={role}
+                              className="rounded bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-wide text-zinc-500 dark:text-zinc-400"
+                            >
+                              {role}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
                   <div className="pt-1.5 mt-1 border-t border-zinc-100 dark:border-zinc-800">
+                    <button
+                      onClick={() => {
+                        setProfileOpen(false);
+                        setAuthOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      <span>Session &amp; Backend</span>
+                    </button>
                     <button
                       onClick={handleSignOut}
                       className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
