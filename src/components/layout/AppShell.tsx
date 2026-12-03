@@ -26,7 +26,7 @@ import {
 import { api } from '../../services/api';
 import { Tenure, ReconciliationStatus, AllocationContext } from '../../lib/db/types';
 import { formatTaka } from '../../lib/utils';
-import { listRoles } from '../../auth/roles';
+import { listAccessTokenRoles } from '../../auth/roles';
 import { getOidcConfig } from '../../auth/oidcConfig';
 import { CommandPalette } from './CommandPalette';
 import { AuthModal } from '../common/AuthModal';
@@ -48,11 +48,13 @@ function SidebarFooterContent({
   onBackupExport,
   onBackupImport,
   onResetSeed,
+  allowLocalStorageTools,
 }: {
   openTenure: Tenure | null;
   onBackupExport: () => void;
   onBackupImport: () => void;
   onResetSeed: () => void;
+  allowLocalStorageTools: boolean;
 }) {
   const { collapsed } = useSidebar();
 
@@ -87,7 +89,7 @@ function SidebarFooterContent({
         </div>
       )}
 
-      {collapsed ? (
+      {allowLocalStorageTools && (collapsed ? (
         <div className="flex flex-col items-center gap-1">
           <button
             onClick={onBackupExport}
@@ -136,7 +138,7 @@ function SidebarFooterContent({
             Reset Blank State
           </button>
         </div>
-      )}
+      ))}
     </div>
   );
 }
@@ -163,7 +165,8 @@ export const AppShell: React.FC<AppShellProps> = ({
     profile?.name || profile?.preferred_username || profile?.email || 'Treasurer'
   );
   const email = String(profile?.email || '');
-  const roles = listRoles(profile, auth.user?.access_token, getOidcConfig().rolesClaim);
+  const oidcConfig = getOidcConfig();
+  const roles = listAccessTokenRoles(auth.user?.access_token, oidcConfig.rolesClaim, oidcConfig.roleOrgId);
   const [isDark, setIsDark] = useState(() => {
     if (typeof localStorage !== 'undefined') {
       const stored = localStorage.getItem('mesl_theme');
@@ -407,6 +410,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             onBackupExport={handleBackupExport}
             onBackupImport={handleBackupImport}
             onResetSeed={handleResetSeed}
+            allowLocalStorageTools={!auth.isAuthenticated}
           />
         }
       />

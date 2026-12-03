@@ -7,6 +7,7 @@ export interface OidcConfig {
   scope: string;
   resource?: string;
   rolesClaim: string;
+  roleOrgId?: string;
 }
 
 type EnvLike = Record<string, string | undefined>;
@@ -62,6 +63,7 @@ export function getOidcConfig(): OidcConfig {
   const scope = buildScope(env.VITE_OIDC_SCOPE || 'openid profile email');
   const resource = (env.VITE_OIDC_RESOURCE || '').trim() || undefined;
   const rolesClaim = (env.VITE_OIDC_ROLES_CLAIM || 'roles').trim();
+  const roleOrgId = (env.VITE_OIDC_ROLE_ORG_ID || '').trim() || undefined;
 
   const missing: string[] = [];
   if (!authority) missing.push('VITE_OIDC_ISSUER');
@@ -76,5 +78,5 @@ export function getOidcConfig(): OidcConfig {
     );
   }
 
-  return { authority, clientId, redirectUri, postLogoutRedirectUri, scope, resource, rolesClaim };
+  return { authority, clientId, redirectUri, postLogoutRedirectUri, scope, resource, rolesClaim, roleOrgId };
 }

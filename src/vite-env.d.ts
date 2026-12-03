@@ -22,6 +22,7 @@ interface ImportMetaEnv {
   readonly VITE_OIDC_SCOPE?: string;
   readonly VITE_OIDC_RESOURCE?: string;
   readonly VITE_OIDC_ROLES_CLAIM?: string;
+  readonly VITE_OIDC_ROLE_ORG_ID?: string;
 }
 
 interface ImportMeta {

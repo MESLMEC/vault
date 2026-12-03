@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { UserCheck, Calendar, Clock, Plus, ShieldAlert, History, Edit3, Loader2 } from 'lucide-react';
+import { UserCheck, Calendar, Loader2, Link2, Trash2 } from 'lucide-react';
 import { api } from '../../services/api';
+import type { MemberIdentityOut } from '../../services/backendApi';
 import { Member, MembershipPeriod, MemberAdjustment } from '../../lib/db/types';
 import { formatTaka } from '../../lib/utils';
 import { useConfirmation } from '../../context/ConfirmationContext';
@@ -8,6 +9,7 @@ import { SettleModal } from '../ui/SettleModal';
 
 interface EditMemberModalProps {
   member: Member | null;
+  members: Member[];
   onClose: () => void;
   onSuccess: () => void;
   onError: (err: any) => void;
@@ -15,6 +17,7 @@ interface EditMemberModalProps {
 
 export const EditMemberModal: React.FC<EditMemberModalProps> = ({
   member,
+  members,
   onClose,
   onSuccess,
   onError,
@@ -25,7 +28,11 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
   const [note, setNote] = useState('');
   const [periods, setPeriods] = useState<MembershipPeriod[]>([]);
   const [adjustments, setAdjustments] = useState<MemberAdjustment[]>([]);
-  const [activeTab, setActiveTab] = useState<'details' | 'periods' | 'adjustments'>('details');
+  const [identities, setIdentities] = useState<MemberIdentityOut[]>([]);
+  const [identityError, setIdentityError] = useState<string | null>(null);
+  const [identityLoading, setIdentityLoading] = useState(false);
+  const [moveTargetId, setMoveTargetId] = useState('');
+  const [activeTab, setActiveTab] = useState<'details' | 'periods' | 'adjustments' | 'identities'>('details');
 
   // New period state
   const [newPeriodDate, setNewPeriodDate] = useState(new Date().toISOString().split('T')[0]);
@@ -33,15 +40,22 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
   const [loading, setLoading] = useState(false);
 
   const loadMemberData = async (memId: number) => {
+    setIdentityError(null);
+    setIdentityLoading(true);
     try {
-      const [pData, aData] = await Promise.all([
+      const [pData, aData, identityData] = await Promise.all([
         api.getMemberPeriods(memId),
         api.getMemberAdjustments(memId),
+        api.getMemberIdentities(memId),
       ]);
       setPeriods(pData);
       setAdjustments(aData);
+      setIdentities(identityData);
     } catch (e) {
       console.error(e);
+      setIdentityError('Could not load identity mappings. Retry by closing and reopening this member.');
+    } finally {
+      setIdentityLoading(false);
     }
   };
 
@@ -109,6 +123,53 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
     }
   };
 
+  const handleMoveIdentity = async (identity: MemberIdentityOut) => {
+    const targetId = Number(moveTargetId);
+    const target = members.find((candidate) => candidate.id === targetId);
+    if (!target) return;
+
+    const ok = await confirm({
+      title: 'Move Identity',
+      description: `Move this IdP identity from ${member.name} to ${target.name}? Future sign-ins will resolve to the target member.`,
+      confirmLabel: 'Move Identity',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    setLoading(true);
+    try {
+      await api.moveMemberIdentity(targetId, identity);
+      setMoveTargetId('');
+      await loadMemberData(member.id);
+      onSuccess();
+    } catch (err) {
+      onError(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteMember = async () => {
+    const ok = await confirm({
+      title: 'Delete Empty Member',
+      description: `Delete ${member.name} only if it has no linked identity, membership, ledger, asset, or tenure records? The backend blocks deletion if any references remain.`,
+      confirmLabel: 'Delete Member',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    setLoading(true);
+    try {
+      await api.deleteMember(member.id);
+      onSuccess();
+      onClose();
+    } catch (err) {
+      onError(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const hasActivePeriod = periods.some((p) => p.end_date === null);
 
   return (
@@ -163,6 +224,17 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
             }`}
           >
             Adjustments ({adjustments.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('identities')}
+            className={`px-3 py-2 font-medium border-b-2 transition-colors ${
+              activeTab === 'identities'
+                ? 'border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-100'
+                : 'border-transparent text-zinc-500 hover:text-zinc-700'
+            }`}
+          >
+            Identities ({identities.length})
           </button>
         </div>
 
@@ -304,6 +376,74 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Identity linking and duplicate repair */}
+        {activeTab === 'identities' && (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-200">
+              IdP identities use the issuer and stable subject (<code>sub</code>), never email. Move an identity to the keeper member before deleting an empty duplicate.
+            </div>
+            {identityError && (
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-200">
+                {identityError}
+              </div>
+            )}
+            <div className="space-y-2">
+              {identityError || identityLoading ? (
+                <div className="rounded-lg border border-zinc-200 p-4 text-center text-xs text-zinc-500 dark:border-zinc-800">
+                  {identityError ? 'Identity list unavailable.' : 'Loading identities…'}
+                </div>
+              ) : identities.length === 0 ? (
+                <div className="rounded-lg border border-zinc-200 p-4 text-center text-xs text-zinc-500 dark:border-zinc-800">
+                  No identities linked to this member.
+                </div>
+              ) : identities.map((identity) => (
+                <div key={`${identity.issuer}:${identity.subject}`} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
+                  <div className="break-all font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
+                    <div><span className="text-zinc-400">Issuer:</span> {identity.issuer}</div>
+                    <div className="mt-1"><span className="text-zinc-400">Subject:</span> {identity.subject}</div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <select
+                      value={moveTargetId}
+                      onChange={(event) => setMoveTargetId(event.target.value)}
+                      className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-xs text-zinc-900 dark:border-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"
+                      aria-label="Identity destination member"
+                    >
+                      <option value="">Move to member…</option>
+                      {members.filter((candidate) => candidate.id !== member.id).map((candidate) => (
+                        <option key={candidate.id} value={candidate.id}>{candidate.name} (#{candidate.id})</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={loading || identityLoading || !!identityError || !moveTargetId}
+                      onClick={() => void handleMoveIdentity(identity)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+                    >
+                      {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
+                      Move
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-4 dark:border-zinc-800">
+              <p className="max-w-sm text-[11px] text-zinc-500">
+                Delete is allowed only when no records reference this member. Backend checks all references and refuses unsafe deletion.
+              </p>
+              <button
+                type="button"
+                disabled={loading || identityLoading || !!identityError}
+                onClick={() => void handleDeleteMember()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
+              >
+                {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                Delete empty member
+              </button>
+            </div>
           </div>
         )}
 

@@ -28,7 +28,6 @@ import {
   Asset,
   AssetMode,
   AssetOwner,
-  AssetEvent,
   AssetEventKind,
   AcquireSource,
   Reconciliation,
@@ -46,6 +45,8 @@ import {
   MyStandingOut,
   MyTransactionOut,
   MyLoanOut,
+  MemberIdentityOut,
+  MovedIdentityOut,
   AssetOut,
   AssetStateOut,
   WhoHasWhatOut,
@@ -161,9 +162,10 @@ export const api = {
 
   // Helper to determine if we should attempt backend API call
   isBackendMode(): boolean {
+    // An authenticated OIDC session is never allowed to switch to simulated data.
+    if (authStorage.hasOidcSession()) return true;
     const mode = authStorage.getMode();
     if (mode === 'engine') return false;
-    // In 'backend' mode always try; in 'auto' mode try if token is present or auto-probing
     return true;
   },
 
@@ -171,7 +173,7 @@ export const api = {
   // Tenures (Backend Phase 11 & openapi.json)
   // -----------------------------------------------------------------------------------
   async getTenures(): Promise<Tenure[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const tenures = await backendApi.getTenures();
         if (tenures && tenures.length > 0) {
@@ -188,6 +190,7 @@ export const api = {
         return tenures as Tenure[];
       } catch (err) {
         if (authStorage.getMode() === 'backend') throw err;
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getTenures failed, falling back to engine:', err);
       }
     }
@@ -195,7 +198,7 @@ export const api = {
   },
 
   async getOpenTenure(): Promise<Tenure> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const openTenure = await backendApi.getOpenTenure();
         if (openTenure) {
@@ -211,6 +214,7 @@ export const api = {
         return openTenure as Tenure;
       } catch (err) {
         if (authStorage.getMode() === 'backend') throw err;
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getOpenTenure failed, falling back to engine:', err);
       }
     }
@@ -221,30 +225,28 @@ export const api = {
     closeOn: string;
     by: string;
     nextName: string;
-  }): Promise<{ newTenureId: number; checksum: string }> {
-    if (this.isBackendMode() && authStorage.getToken()) {
-      try {
-        const out = await backendApi.closeTenure({
-          close_on: params.closeOn,
-          next_name: params.nextName,
-        });
-        const engineResult = await getEngine().closeTenure(params);
-        return {
-          newTenureId: out.id || engineResult.newTenureId,
-          checksum: engineResult.checksum,
-        };
-      } catch (err) {
-        throw err;
-      }
+  }): Promise<{ newTenureId: number; checksum: string | null }> {
+    if (this.isBackendMode() && authStorage.hasSession()) {
+      const out = await backendApi.closeTenure({
+        close_on: params.closeOn,
+        next_name: params.nextName,
+      });
+      const tenures = await backendApi.getTenures();
+      const closedTenure = tenures.find((tenure) => tenure.closed_on === params.closeOn);
+      return {
+        newTenureId: out.id,
+        checksum: closedTenure?.closing_checksum ?? null,
+      };
     }
     return await getEngine().closeTenure(params);
   },
 
   async getTenureAssetSnapshots(tenureId: number): Promise<AssetSnapshotOut[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         return await backendApi.getTenureAssetSnapshots(tenureId);
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getTenureAssetSnapshots failed:', err);
       }
     }
@@ -254,10 +256,11 @@ export const api = {
   },
 
   async getTenureHoldingSnapshots(tenureId: number): Promise<HoldingSnapshotOut[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         return await backendApi.getTenureHoldingSnapshots(tenureId);
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getTenureHoldingSnapshots failed:', err);
       }
     }
@@ -267,10 +270,11 @@ export const api = {
   },
 
   async getTenureMemberSnapshots(tenureId: number): Promise<MemberSnapshotOut[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         return await backendApi.getTenureMemberSnapshots(tenureId);
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getTenureMemberSnapshots failed:', err);
       }
     }
@@ -283,7 +287,7 @@ export const api = {
   // Envelopes & Balances (Backend Phase 5 & openapi.json)
   // -----------------------------------------------------------------------------------
   async getEnvelopes(): Promise<Envelope[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const backendEnvs = await backendApi.getEnvelopes();
         return backendEnvs.map((e) => ({
@@ -295,6 +299,7 @@ export const api = {
           active: e.active,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getEnvelopes failed, falling back to engine:', err);
       }
     }
@@ -302,7 +307,7 @@ export const api = {
   },
 
   async getEnvelopeBalances(): Promise<EnvelopeBalance[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const [envelopes, context, entries, rawLines] = await Promise.all([
           backendApi.getEnvelopes(),
@@ -325,8 +330,6 @@ export const api = {
             lineSumMap.set(l.envelope_id, (lineSumMap.get(l.envelope_id) || 0) + l.amount);
           }
         }
-
-        const engineBalMap = new Map(getEngine().getEnvelopeBalances().map((b) => [b.id, b.balance]));
 
         let suggestions: Array<{ envelope_id: number; balance: number }> = [];
         if (lineSumMap.size === 0) {
@@ -351,8 +354,6 @@ export const api = {
               : (lineSumMap.get(env.id) || 0);
           } else if (env.is_pool && context?.pool_balance !== undefined) {
             balance = context.pool_balance;
-          } else if (engineBalMap.has(env.id) && (engineBalMap.get(env.id) ?? 0) !== 0) {
-            balance = engineBalMap.get(env.id)!;
           } else {
             balance = balMap.get(env.id) ?? 0;
           }
@@ -368,6 +369,7 @@ export const api = {
           };
         });
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getEnvelopeBalances failed, falling back to engine:', err);
       }
     }
@@ -375,7 +377,7 @@ export const api = {
   },
 
   async createEnvelope(name: string, target_cap: number | null, alloc_priority: number | null): Promise<Envelope> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const env = await backendApi.createEnvelope({ name, target_cap, alloc_priority });
         // Also mirror to local engine to keep UI state consistent
@@ -396,7 +398,7 @@ export const api = {
   },
 
   async renameEnvelope(id: number, name: string): Promise<EnvelopeOut> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const res = await backendApi.renameEnvelope(id, name);
         getEngine().updateEnvelope(id, { name });
@@ -418,7 +420,7 @@ export const api = {
   },
 
   async updateEnvelopeSettings(id: number, settings: { target_cap?: number | null; alloc_priority?: number | null }): Promise<EnvelopeOut> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         let target_cap = settings.target_cap;
         let alloc_priority = settings.alloc_priority;
@@ -451,7 +453,7 @@ export const api = {
   },
 
   async deactivateEnvelope(id: number): Promise<EnvelopeOut> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const res = await backendApi.deactivateEnvelope(id);
         getEngine().updateEnvelope(id, { active: false });
@@ -495,7 +497,7 @@ export const api = {
   // Cost Centers (Backend Phase 5 & openapi.json)
   // -----------------------------------------------------------------------------------
   async getCostCenters(params?: { kind?: CostCenter['kind']; status?: CostCenter['status'] }): Promise<CostCenter[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const ccs = await backendApi.getCostCenters(params);
         return ccs.map((cc) => ({
@@ -505,6 +507,7 @@ export const api = {
           status: cc.status,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getCostCenters failed, falling back to engine:', err);
       }
     }
@@ -512,7 +515,7 @@ export const api = {
   },
 
   async createCostCenter(name: string, kind: CostCenter['kind']): Promise<CostCenter> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const res = await backendApi.createCostCenter({ name, kind });
         getEngine().createCostCenter(res.name, res.kind);
@@ -530,7 +533,7 @@ export const api = {
   },
 
   async renameCostCenter(id: number, name: string): Promise<CostCenterOut> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         return await backendApi.renameCostCenter(id, name);
       } catch (err) {
@@ -544,7 +547,7 @@ export const api = {
   },
 
   async updateCostCenterStatus(id: number, status: CostCenter['status']): Promise<void> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         await backendApi.setCostCenterStatus(id, status as any);
         getEngine().updateCostCenterStatus(id, status);
@@ -557,13 +560,14 @@ export const api = {
   },
 
   async updateCostCenterKind(id: number, kind: CostCenter['kind']): Promise<CostCenterOut> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const res = await backendApi.setCostCenterKind(id, kind);
         getEngine().updateCostCenterKind(id, kind);
         return res;
       } catch (err) {
         if (authStorage.getMode() === 'backend') throw err;
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend updateCostCenterKind failed, updating locally:', err);
       }
     }
@@ -573,7 +577,7 @@ export const api = {
   },
 
   async getCostCenterSummary(costCenterId?: number): Promise<CostCenterSummary[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         if (costCenterId != null) {
           const s = await backendApi.getCostCenterSummary(costCenterId);
@@ -585,6 +589,7 @@ export const api = {
         );
         return summaries as CostCenterSummary[];
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getCostCenterSummary failed, falling back to engine:', err);
       }
     }
@@ -598,7 +603,7 @@ export const api = {
     date: string;
     note: string;
   }): Promise<LedgerTransaction & { serverResult?: any }> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const serverResult = await backendApi.recordSweep({
           cost_center_id: params.costCenterId,
@@ -621,7 +626,7 @@ export const api = {
   // Members & Standing (Backend Phase 7 & openapi.json)
   // -----------------------------------------------------------------------------------
   async getMembers(): Promise<Member[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const mems = await backendApi.getMembers();
         const mapped: Member[] = mems.map((m) => ({
@@ -634,22 +639,28 @@ export const api = {
         getEngine().syncMembers(mapped);
         return mapped;
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getMembers failed, falling back to engine:', err);
       }
     }
     return getEngine().getMembers();
   },
 
-  async createMember(name: string, startDate: string, batch?: string, note?: string): Promise<Member> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+  async createMember(name: string, iamSubject: string, startDate: string, batch?: string, note?: string): Promise<Member> {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
-        const res = await backendApi.createMember({ name, batch: batch || null, note: note || '' });
+        const res = await backendApi.createMember({
+          name,
+          iam_subject: iamSubject,
+          batch: batch || null,
+          note: note || '',
+        });
         // Start first period
         if (startDate) {
           try {
             await backendApi.startMemberPeriod(res.id, startDate);
           } catch (pErr) {
-            console.warn('Start period during member create failed:', pErr);
+            throw pErr;
           }
         }
         const createdMem: Member = {
@@ -668,8 +679,20 @@ export const api = {
     return getEngine().createMember(name, startDate, batch, note);
   },
 
+  async getMemberIdentities(memberId: number): Promise<MemberIdentityOut[]> {
+    return backendApi.getMemberIdentities(memberId);
+  },
+
+  async moveMemberIdentity(memberId: number, identity: MemberIdentityOut): Promise<MovedIdentityOut> {
+    return backendApi.moveMemberIdentity(memberId, identity);
+  },
+
+  async deleteMember(memberId: number): Promise<void> {
+    await backendApi.deleteMember(memberId);
+  },
+
   async editMember(memberId: number, data: { name?: string; batch?: string | null; note?: string }): Promise<MemberOut> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const res = await backendApi.editMember(memberId, data);
         getEngine().updateMemberDetails(memberId, data);
@@ -684,10 +707,11 @@ export const api = {
   },
 
   async getMemberPeriods(memberId: number): Promise<MembershipPeriodOut[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         return await backendApi.getMemberPeriods(memberId);
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getMemberPeriods failed:', err);
       }
     }
@@ -696,7 +720,7 @@ export const api = {
   },
 
   async startMembershipPeriod(memberId: number, startDate: string): Promise<MembershipPeriodOut> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         return await backendApi.startMemberPeriod(memberId, startDate);
       } catch (err) {
@@ -707,7 +731,7 @@ export const api = {
   },
 
   async endMembership(memberId: number, endDate: string): Promise<void> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         await backendApi.endMemberPeriod(memberId, endDate);
         getEngine().endMembership(memberId, endDate);
@@ -728,7 +752,7 @@ export const api = {
   },
 
   async getDuesOverview(_asOfDate?: string): Promise<MemberStanding[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const dues = await backendApi.getDues();
         return dues.map((d: StandingOut) => ({
@@ -743,6 +767,7 @@ export const api = {
           oldest_unpaid_week: d.oldest_unpaid_week,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getDues failed, falling back to engine:', err);
       }
     }
@@ -750,7 +775,7 @@ export const api = {
   },
 
   async getMemberAdjustments(memberId?: number): Promise<MemberAdjustment[]> {
-    if (memberId && this.isBackendMode() && authStorage.getToken()) {
+    if (memberId && this.isBackendMode() && authStorage.hasSession()) {
       try {
         const adjs = await backendApi.getMemberAdjustments(memberId);
         return adjs.map((a: AdjustmentOut) => ({
@@ -764,6 +789,7 @@ export const api = {
           note: a.note,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getMemberAdjustments failed:', err);
       }
     }
@@ -778,7 +804,7 @@ export const api = {
     recordedBy: string;
     note: string;
   }): Promise<MemberAdjustment> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const res = await backendApi.addMemberAdjustment(params.memberId, {
           kind: params.kind,
@@ -822,7 +848,7 @@ export const api = {
   // Fee Rates & Shutdowns (Backend Phase 7 & openapi.json)
   // -----------------------------------------------------------------------------------
   async getFeeRates(): Promise<FeeRate[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const rates = await backendApi.getFeeRates();
         return rates.map((r) => ({
@@ -833,6 +859,7 @@ export const api = {
           recorded_by: r.recorded_by,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getFeeRates failed:', err);
       }
     }
@@ -840,7 +867,7 @@ export const api = {
   },
 
   async addFeeRate(effectiveFrom: string, amount: number, recordedBy: string): Promise<FeeRate> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const res = await backendApi.addFeeRate({ effective_from: effectiveFrom, amount });
         try {
@@ -863,7 +890,7 @@ export const api = {
   },
 
   async getShutdownEvents(): Promise<ShutdownEvent[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const events = await backendApi.getShutdownWeeks();
         return events.map((e) => ({
@@ -875,6 +902,7 @@ export const api = {
           recorded_by: e.recorded_by,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getShutdownWeeks failed:', err);
       }
     }
@@ -882,7 +910,7 @@ export const api = {
   },
 
   async getShutdownState(): Promise<ShutdownState[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const states = await backendApi.getShutdownState();
         return states.map((s) => ({
@@ -893,6 +921,7 @@ export const api = {
           recorded_by: s.recorded_by,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getShutdownState failed:', err);
       }
     }
@@ -905,7 +934,7 @@ export const api = {
     recordedBy: string;
     reason?: string;
   }): Promise<number> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       const res = await backendApi.setShutdownWeeks({
         weeks: params.weeks,
         is_shutdown: params.isShutdown,
@@ -935,7 +964,7 @@ export const api = {
   // Ledger & Transactions (Backend Phase 6, 7 & openapi.json)
   // -----------------------------------------------------------------------------------
   async getEntriesCurrent(): Promise<LedgerEntryView[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const [entries, members, ccs, envelopes, rawLines, unverified] = await Promise.all([
           backendApi.getEntries(),
@@ -956,8 +985,6 @@ export const api = {
           linesMap.set(l.transaction_id, list);
         }
 
-        const engineEntries = getEngine().getEntriesCurrent();
-        const engineLinesMap = new Map(engineEntries.map((tx) => [tx.id, tx.lines]));
         const unverifiedMap = new Map(unverified.map((u) => [u.id, u]));
 
         return entries.map((e) => {
@@ -971,19 +998,14 @@ export const api = {
             }));
           } else {
             let fallbackLines = linesMap.get(e.id);
-            if (!fallbackLines || fallbackLines.length === 0 || fallbackLines.every((l) => l.amount === 0)) {
-              const engLines = engineLinesMap.get(e.id);
-              if (engLines && engLines.length > 0 && engLines.some((l) => l.amount !== 0)) {
-                fallbackLines = engLines;
+            if (!fallbackLines || fallbackLines.length === 0 || fallbackLines.every((line) => line.amount === 0)) {
+              const unverifiedEntry = unverifiedMap.get(e.id);
+              if (unverifiedEntry) {
+                const amount = unverifiedEntry.net_effect !== 0 ? unverifiedEntry.net_effect : unverifiedEntry.size;
+                const signedAmount = e.kind === 'expense' ? -Math.abs(amount) : Math.abs(amount);
+                fallbackLines = [{ id: e.id * 1000 + 1, transaction_id: e.id, envelope_id: pool?.id || 1, amount: signedAmount }];
               } else {
-                const u = unverifiedMap.get(e.id);
-                if (u) {
-                  const amt = u.net_effect !== 0 ? u.net_effect : u.size;
-                  const signedAmt = e.kind === 'expense' ? -Math.abs(amt) : Math.abs(amt);
-                  fallbackLines = [{ id: e.id * 1000 + 1, transaction_id: e.id, envelope_id: pool?.id || 1, amount: signedAmt }];
-                } else {
-                  fallbackLines = [{ id: e.id * 1000 + 1, transaction_id: e.id, envelope_id: pool?.id || 1, amount: 0 }];
-                }
+                fallbackLines = [{ id: e.id * 1000 + 1, transaction_id: e.id, envelope_id: pool?.id || 1, amount: 0 }];
               }
             }
             lines = fallbackLines;
@@ -1025,6 +1047,7 @@ export const api = {
           };
         }).sort((a, b) => b.id - a.id);
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getEntries failed, falling back to engine:', err);
       }
     }
@@ -1032,17 +1055,19 @@ export const api = {
   },
 
   async getAllTransactions(): Promise<LedgerEntryView[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       return this.getEntriesCurrent();
     }
     return getEngine().getLedgerTransactions();
   },
 
   async getReversalTrail(transactionId: number): Promise<LedgerEntryView[]> {
+    if (authStorage.hasOidcSession()) return [];
     return getEngine().getReversalTrail(transactionId);
   },
 
   async getLabelEdits(transactionId: number) {
+    if (authStorage.hasOidcSession()) return [];
     return getEngine().getLedgerLabelEdits(transactionId);
   },
 
@@ -1058,7 +1083,7 @@ export const api = {
     lines: Array<{ envelope_id: number; amount: number }>;
     idempotency_key?: string;
   }): Promise<LedgerTransaction & { serverResult?: any }> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       let serverResult: any = undefined;
       try {
         if (params.kind === 'deposit') {
@@ -1181,7 +1206,7 @@ export const api = {
     if (!params.member_id) {
       throw new Error('A member_id is strictly required when recording a refund.');
     }
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const serverResult = await backendApi.recordRefund({
           amount: params.amount,
@@ -1252,35 +1277,24 @@ export const api = {
     newNote?: string;
     occurred_on?: string;
     by: string;
-  }): Promise<{ reversal: LedgerTransaction; replacement: LedgerTransaction }> {
-    if (this.isBackendMode() && authStorage.getToken()) {
-      try {
-        const positiveAmount = Math.abs(params.newLines[0]?.amount || 0);
-        let occurredOn = params.occurred_on;
-        if (!occurredOn) {
-          try {
-            const entries = await backendApi.getEntries();
-            const entry = entries.find((e) => e.id === params.transactionId);
-            if (entry) occurredOn = entry.occurred_on;
-          } catch {
-            // fallback to local engine
-          }
-          if (!occurredOn) {
-            const tx = getEngine().getLedgerTransactions().find((t) => t.id === params.transactionId);
-            occurredOn = tx?.occurred_on || new Date().toISOString().split('T')[0];
-          }
-        }
-        const note = (params.newNote && params.newNote.trim()) ? params.newNote.trim() : 'Corrected amount';
-        await backendApi.fixAmount(params.transactionId, {
-          amount: positiveAmount,
-          occurred_on: occurredOn,
-          note,
-        });
-      } catch (err) {
-        throw err;
+  }): Promise<void> {
+    if (this.isBackendMode() && authStorage.hasSession()) {
+      let occurredOn = params.occurred_on;
+      if (!occurredOn) {
+        const entries = await backendApi.getEntries();
+        occurredOn = entries.find((entry) => entry.id === params.transactionId)?.occurred_on;
       }
+      if (!occurredOn) {
+        throw new Error('Could not determine transaction date from backend; correction was not submitted.');
+      }
+      await backendApi.fixAmount(params.transactionId, {
+        amount: Math.abs(params.newLines[0]?.amount || 0),
+        occurred_on: occurredOn,
+        note: params.newNote?.trim() || 'Corrected amount',
+      });
+      return;
     }
-    return getEngine().fixAmount(params);
+    getEngine().fixAmount(params);
   },
 
   async editTransactionLabel(params: {
@@ -1292,7 +1306,7 @@ export const api = {
     occurred_on?: string;
     source?: IncomeSource | null;
   }): Promise<void> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         await backendApi.editLabels(params.transactionId, {
           occurred_on: params.occurred_on,
@@ -1301,6 +1315,7 @@ export const api = {
           cost_center_id: params.cost_center_id,
           source: params.source,
         });
+        return;
       } catch (err) {
         throw err;
       }
@@ -1312,7 +1327,7 @@ export const api = {
   // Allocation Sessions (Backend Phase 8 & openapi.json)
   // -----------------------------------------------------------------------------------
   async getAllocationContext(): Promise<AllocationContext> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const ctx = await backendApi.getAllocationContext();
         return {
@@ -1321,6 +1336,7 @@ export const api = {
           pool_after_member_credit: ctx.pool_after_member_credit,
         };
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getAllocationContext failed:', err);
       }
     }
@@ -1331,7 +1347,7 @@ export const api = {
     amount: number,
     shares?: Record<string, number>
   ): Promise<AllocationSuggestionRow[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const rows = await backendApi.getAllocationSuggestion({ amount, shares });
         return rows.map((r) => ({
@@ -1345,6 +1361,7 @@ export const api = {
           suggested: r.suggested,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getAllocationSuggestion failed:', err);
       }
     }
@@ -1356,8 +1373,8 @@ export const api = {
     date: string;
     note: string;
     amounts: Record<number, number>;
-  }): Promise<LedgerTransaction> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+  }): Promise<void> {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const strAmounts: Record<string, number> = {};
         for (const [k, v] of Object.entries(params.amounts)) {
@@ -1368,19 +1385,19 @@ export const api = {
           note: params.note,
           occurred_on: params.date,
         });
-        return getEngine().allocate(params);
+        return;
       } catch (err) {
         throw err;
       }
     }
-    return getEngine().allocate(params);
+    getEngine().allocate(params);
   },
 
   // -----------------------------------------------------------------------------------
   // Assets & Equipment (Backend Phase 9 & openapi.json)
   // -----------------------------------------------------------------------------------
   async getAssets(): Promise<Asset[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const assets = await backendApi.getAssets();
         return assets.map((a) => ({
@@ -1392,6 +1409,7 @@ export const api = {
           note: a.note,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getAssets failed:', err);
       }
     }
@@ -1399,7 +1417,7 @@ export const api = {
   },
 
   async getAssetState(asOfDate?: string): Promise<AssetState[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const states = await backendApi.getAssetState();
         return states.map((s) => ({
@@ -1416,6 +1434,7 @@ export const api = {
           exchanged: s.exchanged,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getAssetState failed:', err);
       }
     }
@@ -1423,20 +1442,19 @@ export const api = {
   },
 
   async getAssetHoldings(asOfDate?: string): Promise<AssetHolding[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const holdings = await backendApi.getAssetHoldings();
-        const engineHoldings = getEngine().getAssetHoldings(asOfDate);
-        const engineDateMap = new Map(engineHoldings.map((eh) => [`${eh.asset_id}:${eh.member_id}`, eh.borrowed_date]));
         return holdings.map((h) => ({
           asset_id: h.asset_id,
           asset_name: h.asset_name,
           member_id: h.member_id,
           member_name: h.member_name,
           quantity: h.quantity,
-          borrowed_date: h.borrowed_date ?? engineDateMap.get(`${h.asset_id}:${h.member_id}`),
+          borrowed_date: h.borrowed_date,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getAssetHoldings failed:', err);
       }
     }
@@ -1444,7 +1462,7 @@ export const api = {
   },
 
   async getAdminReplacementQueue(): Promise<AssetState[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const queue = await backendApi.getReplacementQueue();
         return queue.map((s) => ({
@@ -1461,6 +1479,7 @@ export const api = {
           exchanged: s.exchanged,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getAdminReplacementQueue failed:', err);
       }
     }
@@ -1474,7 +1493,7 @@ export const api = {
     tag?: string | null;
     note?: string;
   }): Promise<Asset> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const out = await backendApi.createAsset({
           name: params.name,
@@ -1504,7 +1523,7 @@ export const api = {
     assetId: number,
     data: { name?: string; mode?: Asset['mode']; ownership?: Asset['ownership']; tag?: string | null; note?: string }
   ): Promise<AssetOut> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const out = await backendApi.editAsset(assetId, data);
         const asset = getEngine().getAssets().find((a) => a.id === assetId);
@@ -1551,11 +1570,11 @@ export const api = {
     note?: string;
     source?: AcquireSource | null;
     ledger_transaction_id?: number | null;
-  }): Promise<AssetEvent> {
+  }): Promise<void> {
     if (params.kind === 'acquired' && params.source === 'purchase' && !params.ledger_transaction_id) {
       throw new Error('A purchase acquisition must name the expense transaction that paid for it.');
     }
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const payload: AssetEventRequest = {
           kind: params.kind,
@@ -1572,21 +1591,13 @@ export const api = {
             payload.ledger_transaction_id = params.ledger_transaction_id;
           }
         }
-        const eventOut = await backendApi.recordAssetEvent(params.asset_id, payload);
-        const engineEvent = getEngine().recordAssetEvent({
-          ...params,
-          ledger_transaction_id: eventOut.ledger_transaction_id ?? params.ledger_transaction_id,
-        });
-        return {
-          ...engineEvent,
-          id: eventOut.id || engineEvent.id,
-          ledger_transaction_id: eventOut.ledger_transaction_id ?? engineEvent.ledger_transaction_id,
-        };
+        await backendApi.recordAssetEvent(params.asset_id, payload);
+        return;
       } catch (err) {
         throw err;
       }
     }
-    return getEngine().recordAssetEvent(params);
+    getEngine().recordAssetEvent(params);
   },
 
   async fixAssetEvent(params: {
@@ -1596,7 +1607,7 @@ export const api = {
     occurred_on: string;
     note?: string;
   }): Promise<any> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         return await backendApi.fixAssetEvent(params.asset_id, params.event_id, {
           quantity: params.quantity,
@@ -1614,11 +1625,12 @@ export const api = {
     if (!fromDate || !toDate) {
       throw new Error('fromDate and toDate are required to query asset activity.');
     }
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         return await backendApi.getAssetActivity({ from_date: fromDate, to_date: toDate });
       } catch (err) {
         if (authStorage.getMode() === 'backend') throw err;
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getAssetActivity failed:', err);
       }
     }
@@ -1629,11 +1641,12 @@ export const api = {
   // Trust & Reconciliation (Backend Phase 10 & openapi.json)
   // -----------------------------------------------------------------------------------
   async getReconciliations(): Promise<Reconciliation[]> {
+    if (authStorage.hasOidcSession()) return [];
     return getEngine().getReconciliations();
   },
 
   async getReconciliationStatus(): Promise<ReconciliationStatus> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const s = await backendApi.getReconciliationStatus();
         return {
@@ -1646,6 +1659,7 @@ export const api = {
           latest_difference: s.latest_difference,
         };
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getReconciliationStatus failed, falling back to engine:', err);
       }
     }
@@ -1653,10 +1667,11 @@ export const api = {
   },
 
   async getUnverifiedEntries() {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         return await backendApi.getUnverifiedEntries();
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getUnverifiedEntries failed, falling back to engine:', err);
       }
     }
@@ -1664,7 +1679,7 @@ export const api = {
   },
 
   async getDifferenceSuspects(difference: number, envelopeId?: number): Promise<DifferenceSuspect[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const suspects = await backendApi.getDifferenceSuspects(difference, envelopeId);
         return suspects.map((s) => ({
@@ -1676,6 +1691,7 @@ export const api = {
           why: s.why,
         }));
       } catch (err) {
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getDifferenceSuspects failed, falling back to engine:', err);
       }
     }
@@ -1689,7 +1705,7 @@ export const api = {
     countedEnvelopes?: Record<number, number>;
     date?: string;
   }): Promise<Reconciliation> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         const strCounted: Record<string, number> | undefined = params.countedEnvelopes
           ? Object.fromEntries(Object.entries(params.countedEnvelopes).map(([k, v]) => [k, v]))
@@ -1726,7 +1742,7 @@ export const api = {
   },
 
   async verifyAll(): Promise<string[]> {
-    if (this.isBackendMode() && authStorage.getToken()) {
+    if (this.isBackendMode() && authStorage.hasSession()) {
       try {
         return await backendApi.getHealth();
       } catch (err: any) {
@@ -1734,6 +1750,7 @@ export const api = {
           return err.raw;
         }
         if (authStorage.getMode() === 'backend') throw err;
+        if (authStorage.hasOidcSession()) throw err;
         console.warn('Backend getHealth failed, falling back to engine:', err);
       }
     }
@@ -1744,6 +1761,7 @@ export const api = {
   // Backup & Restore
   // -----------------------------------------------------------------------------------
   exportBackupJson(): void {
+    if (authStorage.hasOidcSession()) throw new Error('Local simulator backup is unavailable in an OIDC session.');
     const raw = getEngine().getRawState();
     const str = JSON.stringify(raw, null, 2);
     const blob = new Blob([str], { type: 'application/json' });
@@ -1756,6 +1774,7 @@ export const api = {
   },
 
   importBackupJson(jsonString: string): void {
+    if (authStorage.hasOidcSession()) throw new Error('Local simulator restore is unavailable in an OIDC session.');
     try {
       const data = JSON.parse(jsonString);
       getEngine().loadRawState(data);
@@ -1765,6 +1784,7 @@ export const api = {
   },
 
   resetToClean(): void {
+    if (authStorage.hasOidcSession()) throw new Error('Local simulator reset is unavailable in an OIDC session.');
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem(STORAGE_KEY);
@@ -1778,6 +1798,7 @@ export const api = {
   },
 
   resetToSeed(): void {
+    if (authStorage.hasOidcSession()) throw new Error('Local simulator reset is unavailable in an OIDC session.');
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem(STORAGE_KEY);
@@ -1790,10 +1811,13 @@ export const api = {
     getEngine().saveToStorage();
   },
 
-  exportAdminReplacementCsv(): void {
-    const queue = getEngine().getAdminReplacementQueue();
+  exportAdminReplacementCsv(queue?: AssetState[]): void {
+    if (!queue && authStorage.hasOidcSession()) {
+      throw new Error('Provide the backend replacement queue for export in an OIDC session.');
+    }
+    const exportRows = queue ?? getEngine().getAdminReplacementQueue();
     const headers = ['Asset ID', 'Asset Name', 'Ownership', 'Inventory Tag', 'Damaged Units Pending Replacement'];
-    const rows = queue.map((q) => [
+    const rows = exportRows.map((q) => [
       q.asset_id,
       `"${q.asset_name.replace(/"/g, '""')}"`,
       q.ownership,

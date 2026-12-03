@@ -12,7 +12,7 @@ import {
 import { useAuth } from 'react-oidc-context';
 import { api } from '../../services/api';
 import { authStorage } from '../../services/backendApi';
-import { listRoles } from '../../auth/roles';
+import { listAccessTokenRoles } from '../../auth/roles';
 import { getOidcConfig } from '../../auth/oidcConfig';
 import { SettleModal } from '../ui/SettleModal';
 
@@ -58,7 +58,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     profile?.name || profile?.preferred_username || profile?.email || 'Signed in'
   );
   const email = String(profile?.email || '');
-  const roles = listRoles(profile, auth.user?.access_token, getOidcConfig().rolesClaim);
+  const oidcConfig = getOidcConfig();
+  const roles = listAccessTokenRoles(auth.user?.access_token, oidcConfig.rolesClaim, oidcConfig.roleOrgId);
   const expiresAt = auth.user?.expires_at
     ? new Date(auth.user.expires_at * 1000).toLocaleString()
     : 'Unknown';
@@ -93,7 +94,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
-              <AlertCircle className="h-3.5 w-3.5" /> Offline / Standalone
+              <AlertCircle className="h-3.5 w-3.5" /> Offline
             </span>
           )}
         </div>

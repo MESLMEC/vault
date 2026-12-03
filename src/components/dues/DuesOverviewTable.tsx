@@ -61,6 +61,7 @@ export const DuesOverviewTable: React.FC<DuesOverviewTableProps> = ({
 
   // New member form states
   const [newMemberName, setNewMemberName] = useState('');
+  const [newMemberSubject, setNewMemberSubject] = useState('');
   const [newMemberBatch, setNewMemberBatch] = useState('');
   const [newMemberStart, setNewMemberStart] = useState(new Date().toISOString().split('T')[0]);
   const [newMemberNote, setNewMemberNote] = useState('');
@@ -70,8 +71,9 @@ export const DuesOverviewTable: React.FC<DuesOverviewTableProps> = ({
     e.preventDefault();
     setIsAddingMember(true);
     try {
-      await api.createMember(newMemberName, newMemberStart, newMemberBatch, newMemberNote);
+      await api.createMember(newMemberName, newMemberSubject.trim(), newMemberStart, newMemberBatch, newMemberNote);
       setNewMemberName('');
+      setNewMemberSubject('');
       setNewMemberBatch('');
       setNewMemberNote('');
       setShowAddMember(false);
@@ -176,6 +178,7 @@ export const DuesOverviewTable: React.FC<DuesOverviewTableProps> = ({
       />
       <EditMemberModal
         member={editMember}
+        members={members}
         onClose={() => setEditMember(null)}
         onSuccess={onRefresh}
         onError={onError}
@@ -519,6 +522,23 @@ export const DuesOverviewTable: React.FC<DuesOverviewTableProps> = ({
                   onChange={(e) => setNewMemberName(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Campus identity subject
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Stable OIDC sub value"
+                  value={newMemberSubject}
+                  onChange={(e) => setNewMemberSubject(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800 px-3 py-2 text-sm font-mono text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-400"
+                />
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  Use the account’s OIDC <code>sub</code>, not email or username. Pre-provision only before first sign-in. Usual onboarding: let the member sign in once, then edit their auto-created row and start their membership period.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

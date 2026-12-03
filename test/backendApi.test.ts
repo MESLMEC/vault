@@ -77,12 +77,44 @@ describe('Backend API Client Contract Tests', () => {
     await backendApi.getMyStanding();
     assert.strictEqual(lastFetch?.url, '/api/v1/me/standing');
 
-    mockResponse = { status: 200, ok: true, body: [] };
-    await backendApi.getMyTransactions();
+    mockResponse = {
+      status: 200,
+      ok: true,
+      body: [{ id: 8, kind: 'expense', occurred_on: '2026-12-01', note: 'Refund', source: null, amount: -50 }],
+    };
+    const transactions = await backendApi.getMyTransactions();
     assert.strictEqual(lastFetch?.url, '/api/v1/me/transactions');
+    assert.strictEqual(transactions[0].amount, -50);
 
-    await backendApi.getMyLoans();
+    mockResponse = { status: 200, ok: true, body: [{ asset_id: 4, asset_name: 'Meter', quantity: 1 }] };
+    const loans = await backendApi.getMyLoans();
     assert.strictEqual(lastFetch?.url, '/api/v1/me/loans');
+    assert.strictEqual(loans[0].quantity, 1);
+  });
+
+  it('matches backend member identity request contracts', async () => {
+    mockResponse = { status: 201, ok: true, body: { id: 9, name: 'New member', batch: null, note: '' } };
+    await backendApi.createMember({ name: 'New member', iam_subject: 'stable-sub-9' });
+    assert.strictEqual(lastFetch?.url, '/api/v1/members');
+    assert.strictEqual(lastFetch?.options?.method, 'POST');
+    assert.deepStrictEqual(JSON.parse(lastFetch?.options?.body as string), {
+      name: 'New member', iam_subject: 'stable-sub-9',
+    });
+
+    mockResponse = { status: 200, ok: true, body: [{ issuer: 'https://id.example', subject: 'stable-sub-9' }] };
+    const identities = await backendApi.getMemberIdentities(9);
+    assert.strictEqual(lastFetch?.url, '/api/v1/members/9/identities');
+    assert.strictEqual(identities[0].subject, 'stable-sub-9');
+
+    mockResponse = { status: 200, ok: true, body: { issuer: 'https://id.example', subject: 'stable-sub-9', member_id: 3 } };
+    await backendApi.moveMemberIdentity(3, { issuer: 'https://id.example', subject: 'stable-sub-9' });
+    assert.strictEqual(lastFetch?.url, '/api/v1/members/3/identities/move');
+    assert.strictEqual(lastFetch?.options?.method, 'POST');
+
+    mockResponse = { status: 200, ok: true, body: { id: 9 } };
+    await backendApi.deleteMember(9);
+    assert.strictEqual(lastFetch?.url, '/api/v1/members/9');
+    assert.strictEqual(lastFetch?.options?.method, 'DELETE');
   });
 
   it('translates 422 validation errors into readable refusal errors', async () => {

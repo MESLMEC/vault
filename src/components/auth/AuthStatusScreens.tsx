@@ -21,8 +21,9 @@ export const AuthLoadingScreen: React.FC = () => (
 
 export const AuthErrorScreen: React.FC<{
   error: Error;
+  callbackUri: string;
   onRetry: () => void;
-}> = ({ error, onRetry }) => (
+}> = ({ error, callbackUri, onRetry }) => (
   <div className={shellClass}>
     <div className="w-full max-w-md rounded-2xl border border-[#1F1F1F] bg-[#0E0E0E] p-6 shadow-[0_20px_50px_rgba(0,0,0,0.6)] relative z-10">
       <div className="flex items-start gap-3">
@@ -57,7 +58,7 @@ export const AuthErrorScreen: React.FC<{
       <p className="mt-4 text-[10px] text-[#6B6B6B] leading-relaxed">
         If this repeats, confirm the registered redirect URI exactly matches
         {' '}
-        <span className="font-mono">http://localhost:4173/auth/callback</span>.
+        <span className="font-mono">{callbackUri}</span>.
       </p>
     </div>
   </div>
@@ -66,8 +67,9 @@ export const AuthErrorScreen: React.FC<{
 export const AccessDeniedScreen: React.FC<{
   name?: string;
   email?: string;
+  profileHasFinanceRole?: boolean;
   onSignOut: () => void;
-}> = ({ name, email, onSignOut }) => (
+}> = ({ name, email, profileHasFinanceRole = false, onSignOut }) => (
   <div className={shellClass}>
     <div className="w-full max-w-md rounded-2xl border border-[#1F1F1F] bg-[#0E0E0E] p-6 shadow-[0_20px_50px_rgba(0,0,0,0.6)] relative z-10">
       <div className="flex items-start gap-3">
@@ -75,9 +77,13 @@ export const AccessDeniedScreen: React.FC<{
           <ShieldAlert className="h-5 w-5 text-amber-400" />
         </div>
         <div className="min-w-0">
-          <h2 className="text-base font-semibold text-[#FAFAFA]">Access denied</h2>
+          <h2 className="text-base font-semibold text-[#FAFAFA]">
+            {profileHasFinanceRole ? 'Access token role missing' : 'Access denied'}
+          </h2>
           <p className="text-xs text-[#A1A1A1] mt-1 leading-relaxed">
-            Your account is signed in but does not have a role enabled for this application.
+            {profileHasFinanceRole
+              ? 'A finance role appears in your sign-in profile, but the API authorizes from the access token. Enable role inclusion in access tokens at the identity provider, then sign in again.'
+              : 'Your signed-in account has no member or treasurer role in its access token.'}
           </p>
         </div>
       </div>

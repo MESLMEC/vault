@@ -35,9 +35,15 @@ function displayDate(value: string | null | undefined): string {
 }
 
 function getErrorMessage(error: unknown): string {
-  const candidate = error as { message?: string; raw?: { code?: string; detail?: string } };
+  const candidate = error as { status?: number; message?: string; raw?: { code?: string; detail?: string } };
   if (candidate?.raw?.code === 'profile_incomplete') {
     return 'Your identity profile is missing a required name. Contact the campus identity administrator to update it.';
+  }
+  if (candidate?.status === 403) {
+    return 'The API did not accept your finance role from the access token. Ask an administrator to verify the access-token role claim and backend role settings.';
+  }
+  if (candidate?.status === 503 || candidate?.raw?.code === 'upstream_unavailable') {
+    return 'The identity provider is temporarily unavailable. Try again shortly.';
   }
   return candidate?.message || 'Could not load your finance records. Try again shortly.';
 }
@@ -231,7 +237,7 @@ export const SelfServiceScreen: React.FC<SelfServiceScreenProps> = ({
                         </div>
                       </div>
                       <div className={`shrink-0 text-sm font-semibold tabular-nums ${refund ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
-                        {refund ? '+' : '−'}{formatTaka(transaction.size)}
+                        {formatTaka(transaction.amount)}
                       </div>
                     </div>
                   );
@@ -254,11 +260,11 @@ export const SelfServiceScreen: React.FC<SelfServiceScreenProps> = ({
             ) : data?.loans.length ? (
               <div className="space-y-3">
                 {data.loans.map((loan) => (
-                  <div key={`${loan.asset_id}:${loan.borrowed_date || 'unknown'}`} className="rounded-xl border border-zinc-100 p-3 dark:border-zinc-800">
+                  <div key={loan.asset_id} className="rounded-xl border border-zinc-100 p-3 dark:border-zinc-800">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="truncate text-sm font-medium">{loan.asset_name}</div>
-                        <div className="mt-1 text-xs text-zinc-500">Borrowed {displayDate(loan.borrowed_date)}</div>
+                        <div className="mt-1 text-xs text-zinc-500">Currently held</div>
                       </div>
                       <span className="rounded-md bg-zinc-100 px-2 py-1 text-xs font-medium dark:bg-zinc-800">×{loan.quantity}</span>
                     </div>

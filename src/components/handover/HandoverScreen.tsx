@@ -48,7 +48,7 @@ export const HandoverScreen: React.FC<HandoverScreenProps> = ({
   const [isClosing, setIsClosing] = useState(false);
 
   // Completed ceremony result
-  const [closedResult, setClosedResult] = useState<{ newTenureId: number; checksum: string } | null>(null);
+  const [closedResult, setClosedResult] = useState<{ newTenureId: number; checksum: string | null } | null>(null);
 
   const loadData = async () => {
     try {
@@ -167,7 +167,7 @@ export const HandoverScreen: React.FC<HandoverScreenProps> = ({
             The outgoing term's ledger is now permanently read-only. Official Closing Checksum:
           </p>
           <div className="rounded-lg bg-white dark:bg-zinc-900 p-3 font-mono text-xs font-bold text-zinc-800 dark:text-zinc-200 border border-emerald-200/60 dark:border-emerald-800/40 select-all">
-            {closedResult.checksum}
+            {closedResult.checksum || 'Checksum is not exposed by the API response.'}
           </div>
           <p className="text-[11px] text-emerald-600 dark:text-emerald-500">
             Click "Print Official Handover Report" above to sign paper certificates for the outgoing committee, incoming treasurer, and president.

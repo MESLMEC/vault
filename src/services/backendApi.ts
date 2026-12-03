@@ -89,25 +89,36 @@ export interface StandingOut {
   oldest_unpaid_week: string | null;
 }
 
-/** Read-only self-service contracts planned in mesl-finance-backend#16. */
+/** Self-service contracts from mesl-finance-backend#16. */
 export type MyStandingOut = StandingOut;
 
 export interface MyTransactionOut {
   id: number;
+  kind: 'deposit' | 'expense';
   occurred_on: string;
-  kind: EntryKind;
   note: string;
-  tag: string | null;
   source: IncomeSource | null;
-  net_effect: number;
-  size: number;
+  /** Signed whole BDT: positive paid in, negative refunded out. */
+  amount: number;
 }
 
 export interface MyLoanOut {
   asset_id: number;
   asset_name: string;
   quantity: number;
-  borrowed_date: string | null;
+}
+
+export interface MemberIdentityOut {
+  issuer: string;
+  subject: string;
+}
+
+export interface MovedIdentityOut extends MemberIdentityOut {
+  member_id: number;
+}
+
+export interface DeletedMemberOut {
+  id: number;
 }
 
 export interface FeeRateOut {
@@ -159,6 +170,7 @@ export interface MemberOut {
 
 export interface CreateMemberRequest {
   name: string;
+  iam_subject: string;
   batch?: string | null;
   note?: string;
 }
@@ -678,6 +690,12 @@ export const authStorage = {
    * exists (tests / pre-OIDC sessions). Authorization decisions must use the
    * OIDC session, not this value.
    */
+  hasSession(): boolean {
+    return hasStoredOidcUser() || !!safeGet(TOKEN_KEY);
+  },
+  hasOidcSession(): boolean {
+    return hasStoredOidcUser();
+  },
   getToken(): string | null {
     const oidcToken = getStoredOidcAccessToken();
     if (oidcToken) {
@@ -1063,6 +1081,21 @@ export const backendApi = {
       method: 'POST',
       body: JSON.stringify(data),
     });
+  },
+
+  async getMemberIdentities(memberId: number): Promise<MemberIdentityOut[]> {
+    return request<MemberIdentityOut[]>(`/api/v1/members/${memberId}/identities`);
+  },
+
+  async moveMemberIdentity(memberId: number, identity: MemberIdentityOut): Promise<MovedIdentityOut> {
+    return request<MovedIdentityOut>(`/api/v1/members/${memberId}/identities/move`, {
+      method: 'POST',
+      body: JSON.stringify(identity),
+    });
+  },
+
+  async deleteMember(memberId: number): Promise<DeletedMemberOut> {
+    return request<DeletedMemberOut>(`/api/v1/members/${memberId}`, { method: 'DELETE' });
   },
 
   async getMemberPeriods(memberId: number): Promise<MembershipPeriodOut[]> {

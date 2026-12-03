@@ -19,7 +19,7 @@ import {
   AuthErrorScreen,
   AuthLoadingScreen,
 } from './components/auth/AuthStatusScreens';
-import { listRoles } from './auth/roles';
+import { listAccessTokenRoles, listRoles } from './auth/roles';
 import { getOidcConfig } from './auth/oidcConfig';
 import { SelfServiceScreen } from './components/selfService/SelfServiceScreen';
 import { api } from './services/api';
@@ -37,11 +37,13 @@ import {
 
 export const App: React.FC = () => {
   const auth = useAuth();
-  const roles = listRoles(
-    auth.user?.profile,
+  const oidcConfig = getOidcConfig();
+  const roles = listAccessTokenRoles(
     auth.user?.access_token,
-    getOidcConfig().rolesClaim
+    oidcConfig.rolesClaim,
+    oidcConfig.roleOrgId
   );
+  const profileRoles = listRoles(auth.user?.profile, undefined, oidcConfig.rolesClaim, oidcConfig.roleOrgId);
   const isTreasurer = roles.includes('treasurer');
   const isMember = roles.includes('member');
   const [currentView, setCurrentView] = useState('dashboard');
@@ -160,6 +162,7 @@ export const App: React.FC = () => {
     return (
       <AuthErrorScreen
         error={auth.error}
+        callbackUri={oidcConfig.redirectUri}
         onRetry={() => {
           void auth.signinRedirect();
         }}
@@ -188,6 +191,7 @@ export const App: React.FC = () => {
       <AccessDeniedScreen
         name={String(auth.user?.profile?.name || auth.user?.profile?.preferred_username || '')}
         email={String(auth.user?.profile?.email || '')}
+        profileHasFinanceRole={profileRoles.some((role) => role === 'member' || role === 'treasurer')}
         onSignOut={() => {
           void handleLogout();
         }}
