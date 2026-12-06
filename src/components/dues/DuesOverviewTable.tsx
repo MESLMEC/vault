@@ -158,6 +158,7 @@ export const DuesOverviewTable: React.FC<DuesOverviewTableProps> = ({
       />
       <WaiverModal
         member={waiverMember}
+        standing={waiverMember ? standing.find((s) => s.who_id === waiverMember.id) ?? null : null}
         onClose={() => setWaiverMember(null)}
         onSuccess={onRefresh}
         onError={onError}
