@@ -697,4 +697,68 @@ describe('Backend API Client Contract Tests', () => {
     assert.strictEqual(state[0].week_start, '2026-11-22');
     assert.strictEqual(state[0].event_id, 10);
   });
+
+  it('POST and GET /api/v1/members/{id}/adjustments follow backend contract and rethrow refusals', async () => {
+    authStorage.setToken('valid-auth-token-123');
+    mockResponse = {
+      status: 201,
+      ok: true,
+      body: {
+        id: 12,
+        member_id: 3,
+        kind: 'correction',
+        amount: -50,
+        occurred_on: '2026-11-01',
+        recorded_at: '2026-11-01T10:00:00Z',
+        recorded_by: 'jwt-treasurer',
+        note: 'Deducted duplicate credit',
+      },
+    };
+
+    const created = await api.addMemberAdjustment({
+      memberId: 3,
+      kind: 'correction',
+      amount: -50,
+      occurredOn: '2026-11-01',
+      recordedBy: 'ignored-client-name',
+      note: 'Deducted duplicate credit',
+    });
+    assert.strictEqual(lastFetch?.url, '/api/v1/members/3/adjustments');
+    assert.strictEqual(lastFetch?.options?.method, 'POST');
+    const reqBody = JSON.parse(lastFetch?.options?.body as string);
+    assert.deepStrictEqual(reqBody, {
+      kind: 'correction',
+      amount: -50,
+      occurred_on: '2026-11-01',
+      note: 'Deducted duplicate credit',
+    });
+    assert.strictEqual(created.recorded_by, 'jwt-treasurer');
+
+    mockResponse = {
+      status: 409,
+      ok: false,
+      body: {
+        title: 'Rule Violation',
+        status: 409,
+        detail: 'adjustments cannot be dated inside a closed tenure',
+      },
+    };
+    await assert.rejects(
+      async () => {
+        await api.addMemberAdjustment({
+          memberId: 3,
+          kind: 'waiver',
+          amount: 50,
+          occurredOn: '2025-01-01',
+          recordedBy: 'treasurer',
+          note: 'Old tenure waiver',
+        });
+      },
+      (err: any) => {
+        assert.strictEqual(err.status, 409);
+        assert(err.reason.includes('closed tenure'));
+        return true;
+      }
+    );
+  });
 });

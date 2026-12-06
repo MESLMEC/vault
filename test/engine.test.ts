@@ -131,4 +131,34 @@ describe('FinanceEngine Core Business Rules', () => {
     assert.throws(() => engine.setShutdownWeeks(['2025-10-05', '2025-10-05'], true, 'Treasurer'));
     assert.throws(() => engine.setShutdownWeeks(['2025-10-06'], true, 'Treasurer'));
   });
+
+  it('enforces member adjustment sign/note rules and updates standing without moving cash', () => {
+    const engine = new FinanceEngine(getTestSeedData());
+    const poolBefore = engine.getEnvelopeBalances().find((b) => b.is_pool)?.balance;
+    const beforeStanding = engine.getMemberStanding('2025-10-31').find((s) => s.who_id === 2);
+    assert(beforeStanding);
+
+    // Waiver must be positive and have a note
+    assert.throws(() => engine.addMemberAdjustment(2, 'waiver', -50, '2025-10-15', 'Treasurer', 'bad'));
+    assert.throws(() => engine.addMemberAdjustment(2, 'waiver', 50, '2025-10-15', 'Treasurer', '   '));
+
+    // Credit donation must be negative and allows blank note
+    assert.throws(() => engine.addMemberAdjustment(2, 'credit_donation', 50, '2025-10-15', 'Treasurer', ''));
+    const donation = engine.addMemberAdjustment(2, 'credit_donation', -20, '2025-10-15', 'Treasurer', '');
+    assert.strictEqual(donation.amount, -20);
+
+    // Opening and correction support both positive and negative amounts
+    const negOpening = engine.addMemberAdjustment(2, 'opening', -30, '2025-10-15', 'Treasurer', '');
+    assert.strictEqual(negOpening.amount, -30);
+    const posWaiver = engine.addMemberAdjustment(2, 'waiver', 100, '2025-10-15', 'Treasurer', 'Travel waiver');
+    assert.strictEqual(posWaiver.amount, 100);
+
+    const afterStanding = engine.getMemberStanding('2025-10-31').find((s) => s.who_id === 2);
+    assert(afterStanding);
+    assert.strictEqual(afterStanding.credits, beforeStanding.credits + 50);
+    assert.strictEqual(afterStanding.balance, beforeStanding.balance + 50);
+
+    const poolAfter = engine.getEnvelopeBalances().find((b) => b.is_pool)?.balance;
+    assert.strictEqual(poolAfter, poolBefore);
+  });
 });

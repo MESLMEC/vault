@@ -783,12 +783,12 @@ export const api = {
           note: params.note,
         });
         getEngine().addMemberAdjustment(
-          params.memberId,
-          params.kind,
-          params.amount,
-          params.occurredOn,
-          params.recordedBy,
-          params.note
+          res.member_id,
+          res.kind,
+          res.amount,
+          res.occurred_on,
+          res.recorded_by,
+          res.note
         );
         return {
           id: res.id,
